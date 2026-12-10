@@ -247,9 +247,10 @@ class App:
                 s = stl_export.export_project(p.files, {c: v[0] for c, v in p.sides.items()},
                                               review_store.load(p.review_file), zip_path, project_name=p.name,
                                               jobs=MEASURE_JOBS, progress=progress)
-                info = {'made_at': time.time(), 'seconds': round(time.time() - t0, 1), 'n': s['n'], 'cut': s['cut'],
-                        'not_cut': s['not_cut'], 'errors': s['errors'], 'zip_bytes': s['zip_bytes'],
-                        'margin_mm': stl_export.MARGIN_MM}
+                info = {'made_at': time.time(), 'seconds': round(time.time() - t0, 1), 'n': s['n'],
+                        'tibia': s['tibia'], 'femur': s['femur'], 'troch_cut': s['troch_cut'], 'errors': s['errors'],
+                        'zip_bytes': s['zip_bytes'], 'margin_mm': stl_export.MARGIN_MM,
+                        'femur_factor': stl_export.FEMUR_FACTOR}
                 os.makedirs(os.path.dirname(info_path), exist_ok=True)
                 with open(info_path, 'w') as f:
                     json.dump(info, f, indent=1)

@@ -222,22 +222,32 @@ of the groove and the facet tops on the femur **bone**, under the cartilage. The
   choose.
 - **QC grids:** each measurement's grid, with the measurement drawn on every scan. Click a
   page to open it full size. **Download all grids (.zip)** saves every page as PNG.
-- **Export STLs (.zip):** every segmented structure as an STL, with the tibia cut below the
-  tubercle; it downloads by itself when done (a few seconds per 10 scans; about 8 MB per
-  scan). Inside `KAMINO_STLs/`:
+- **Export STLs (.zip):** every segmented structure as an STL, with the tibia and the femur
+  cut; it downloads by itself when done (a few seconds per 10 scans; about 8 MB per scan).
+  Inside `KAMINO_STLs/`:
   - `Uncut/<scan>/`: `<scan>_<side>_FEM-B.stl`, `FEM-C`, `PAT-B`, `PAT-C` and `TIB-B`, as
     segmented. Made like 3D Slicer's closed surfaces (and Knee-Segmentation-Pipeline's
     STLs), in patient LPS millimetres.
-  - `Cut/<scan>/`: the same STLs, with the tibia cut along the scan's own axial slices, 2 mm
-    below the slice of the tubercle you placed in the tuberosity step. The cut face is closed.
-  - `tibia_cut_planes.xlsx`: each scan's cut plane (a point and a normal pointing to the part
-    kept, in the STLs' LPS coordinates and in 3D Slicer's RAS), so anyone can make the same
-    cut on the uncut STLs; a "How to use" sheet explains it.
+  - `Cut/<scan>/`: the same STLs, with two cuts, both along the scan's own axial slices and
+    each with a closed cut face:
+    - **Tibia** (`TIB-B`): 2 mm below the slice of the tubercle you placed in the tuberosity
+      step.
+    - **Femur** (`FEM-B` and `FEM-C`): 0.75 × the femoral width (`FW_mm`) above the lowest
+      point of the femur. Scaling with the femur cuts every femur at the same relative level,
+      for shape modelling; on 198 knees it kept 97.5%, with a median 16 mm of shaft above the
+      trochlea. The goal is a robust, reproducible rule, not one that fits every scan.
+  - `cut_planes.xlsx`: each scan's tibia and femur planes on two sheets (a point and a normal
+    pointing to the part kept, in the STLs' LPS coordinates and in 3D Slicer's RAS), so
+    anyone can make the same cuts on the uncut STLs; a "How to use" sheet explains it.
 
-  A scan isn't cut when it has no tubercle point (no decision, marked not in view, or an
-  axial scan that doesn't line up), or too little tibia below it: its tibia stays whole in
-  `Cut/`, and the page lists those scans by reason. The page also says when decisions
-  changed after the last export. **Download the last export** gets it again.
+  A bone that can't be cut stays whole in `Cut/`, and the page lists those scans by reason:
+  - **Tibia:** no tubercle point (no decision, marked not in view, or an axial scan that
+    doesn't line up), or too little tibia below it.
+  - **Femur:** the scan is too short (its femur ends below the cut), or there's no femoral
+    width. A femur cut that passes through the femoral cartilage is cut but flagged.
+
+  The page also says when decisions changed after the last export. **Download the last
+  export** gets it again.
 
 ## Closing, updates and the log
 

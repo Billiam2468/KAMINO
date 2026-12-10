@@ -95,7 +95,7 @@ automatic landmark. Then **review** the ones you picked.
 - The knee side is read from the files when the pipeline wrote it. Otherwise, click L or R
   once per scan.
 - **Trochlea check:** choose which sulcus points you'll check by hand: the cartilage
-  (default), the bone, or both. The page lists the measurements each one covers.
+  (default), the bone, or both. [docs/app.md](docs/app.md) lists the measurements each one covers.
 - Click **Measure**. Later, only new or changed scans are measured again.
 
 ### 2. Tuberosity
@@ -134,9 +134,9 @@ angle, LTI, trochlear depth, facet lengths and TT-TG: on the cartilage, the bone
 - **Update results** after changing decisions.
 - Download `measurements.csv` and the **QC grids**: each measurement drawn on every scan.
   Look through them before trusting a new cohort's numbers.
-- **Export STLs** for a zip of every structure's STL, uncut and with the tibia cut 2 mm below
-  the tubercle you placed, plus a spreadsheet of the cut planes. Scans without a tubercle
-  aren't cut; the page lists them.
+- **Export STLs** for a zip of every structure's STL, uncut and cut: the tibia 2 mm below the
+  tubercle you placed, the femur at 0.75 × its femoral width above its lowest point. A
+  spreadsheet gives every cut plane. Scans that can't be cut are listed by reason.
 
 Your decisions and knee sides are saved as you go, in `kneemeasure_review.json` in the
 scan pull folder (or the folder above your segmentations folder). **Start over** clears the

@@ -665,9 +665,12 @@ class TestSTLExport(unittest.TestCase):
             reviews = {'cases': {'AAAAA': {'tuberosity': tub}}}
             out = os.path.join(d, 'out.zip')
             s = stl_export.export_project(files, {'AAAAA': 'L', 'BBBBB': 'L'}, reviews, out)
-            self.assertEqual((s['n'], s['cut'], s['errors']), (2, 1, []))
-            self.assertEqual(s['not_cut'], [('BBBBB', 'no tubercle placed')])
-            row = next(r for r in s['rows'] if r['code'] == 'AAAAA')
+            self.assertEqual((s['n'], s['tibia']['cut'], s['errors']), (2, 1, []))
+            self.assertEqual(s['tibia']['not_cut'], [('BBBBB', 'no tubercle placed')])
+            # the synthetic block femur has no condylar notch, so no femoral width: the femur isn't cut, and says why
+            self.assertEqual(s['femur']['cut'], 0)
+            self.assertTrue(all('femoral width' in why for _, why in s['femur']['not_cut']))
+            row = next(r for r in s['rows'] if r['code'] == 'AAAAA')['tibia']
             # 2 mm margin = 1 slice of 1.5 mm: slices 29 and up are kept, the plane is between 28 and 29
             self.assertAlmostEqual(row['pz'], 28.5 * 1.5)
             self.assertEqual((row['nx'], row['ny'], row['nz']), (0.0, 0.0, 1.0))      # toward the knee
@@ -681,7 +684,7 @@ class TestSTLExport(unittest.TestCase):
                     for st in ('FEM-B', 'TIB-B'):
                         self.assertIn(f'KAMINO_STLs/{kind}/{code}/{code}_L_{st}.stl', names)
             self.assertNotIn('KAMINO_STLs/Uncut/AAAAA/AAAAA_L_PAT-B.stl', names)          # nothing segmented
-            self.assertIn('KAMINO_STLs/tibia_cut_planes.xlsx', names)
+            self.assertIn('KAMINO_STLs/cut_planes.xlsx', names)
 
             def mesh(rel):
                 r = vtkSTLReader()
@@ -703,12 +706,36 @@ class TestSTLExport(unittest.TestCase):
             whole, _ = mesh('Cut/BBBBB/BBBBB_L_TIB-B.stl')
             self.assertLess(whole[:, 2].min(), 0.0)                                     # not cut: kept whole
             from openpyxl import load_workbook
-            ws = load_workbook(os.path.join(d, 'KAMINO_STLs', 'tibia_cut_planes.xlsx'))['Cut planes']
+            wb = load_workbook(os.path.join(d, 'KAMINO_STLs', 'cut_planes.xlsx'))
+            self.assertEqual(wb.sheetnames, ['Tibia cut planes', 'Femur cut planes', 'How to use'])
+            ws = wb['Tibia cut planes']
             header = [c.value for c in ws[1]]
             values = {r[0]: dict(zip(header, r)) for r in ws.iter_rows(min_row=2, values_only=True)}
             self.assertEqual(values['AAAAA']['Tibia'], 'cut')
             self.assertAlmostEqual(values['AAAAA']['Plane point Z (mm, LPS)'], 42.75)
             self.assertEqual(values['BBBBB']['Why not cut'], 'no tubercle placed')
+
+    def test_femur_cut(self):
+        from kneemeasure import stl_export
+        from vtkmodules.vtkFiltersCore import vtkFeatureEdges
+        from vtkmodules.vtkIOGeometry import vtkSTLReader
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write(d, 'AAAAA')                  # femur: slices 45-57 of 1.5 mm, 19.5 mm tall
+            r = stl_export.export_case(path, 'AAAAA', 'L', None, d, fw=10.0)['femur']
+            self.assertEqual(r['status'], 'cut')
+            self.assertEqual(r['height_mm'], 7.5)           # 0.75 x the femoral width
+            self.assertEqual((r['nx'], r['ny'], r['nz']), (0.0, 0.0, -1.0))   # toward the part kept: distal
+            self.assertEqual((r['rx'], r['ra']), (-r['px'], -r['py']))         # Slicer RAS
+            m = vtkSTLReader(); m.SetFileName(os.path.join(d, 'Cut', 'AAAAA', 'AAAAA_L_FEM-B.stl')); m.Update()
+            pts = np.array([m.GetOutput().GetPoint(i) for i in range(m.GetOutput().GetNumberOfPoints())])
+            self.assertAlmostEqual(pts[:, 2].min(), r['lz'], places=3)          # the lowest point is kept
+            self.assertAlmostEqual(pts[:, 2].max(), r['lz'] + 7.5, places=3)    # exactly at the plane
+            e = vtkFeatureEdges(); e.SetInputData(m.GetOutput()); e.BoundaryEdgesOn(); e.NonManifoldEdgesOn()
+            e.FeatureEdgesOff(); e.ManifoldEdgesOff(); e.Update()
+            self.assertEqual(e.GetOutput().GetNumberOfCells(), 0)                # closed
+            r = stl_export.export_case(path, 'AAAAA', 'L', None, d, fw=40.0)['femur']   # 30 mm: above this femur's top
+            self.assertEqual(r['status'], 'not cut')
+            self.assertIn('scan too short', r['reason'])
 
     def test_not_cut_reasons(self):
         from kneemeasure import stl_export

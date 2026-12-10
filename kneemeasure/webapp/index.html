@@ -83,7 +83,6 @@
   #trochQC { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
   #trochQC h3 { font-size: 14px; margin: 0 0 4px; }
   #trochQC label { display: block; margin-top: 8px; cursor: pointer; }
-  #trochQC .checks { margin: 2px 0 0 24px; color: var(--muted); }
   .view { flex: 1; min-height: 0; }
   .view[hidden] { display: none !important; }
   #setupView, #resultsView { overflow-y: auto; padding: 24px; }
@@ -202,15 +201,10 @@
     <dl class="kv" id="projInfo"></dl>
     <div id="trochQC">
       <h3>Trochlea check</h3>
-      <div class="muted">Which sulcus and facet points you check by hand, after the tibial line. Points you don't check stay automatic.</div>
+      <div class="muted">Check the cartilaginous or the bony sulcus and facet peaks by hand, or both.</div>
       <label><input type="radio" name="trochQC" value="cartilage"> <b>Cartilage sulcus</b> <span class="muted">(default)</span></label>
-      <div class="checks">Checks: sulcus angle, LTI, trochlear depth, medial and lateral facet depth, facet lengths and asymmetry, TT-TG, sTT-TG and APTO.</div>
       <label><input type="radio" name="trochQC" value="bone"> <b>Bony sulcus</b></label>
-      <div class="checks">Checks the bone versions (the <code>_bone_</code> columns): sulcus angle, LTI, trochlear depth, facet depths, facet lengths and asymmetry, TT-TG and sTT-TG.</div>
-      <label><input type="radio" name="trochQC" value="both"> <b>Both</b> <span class="muted">(the most review time)</span></label>
-      <div class="checks">Checks both lists, cartilage first.</div>
-      <div class="muted" style="margin-top:8px">The automatic bony points are found on the cartilage sulcus's slice, so a cartilage decision moves them too.
-        Not affected by either: TW, PTLTR and bump height, which find their own slices.</div>
+      <label><input type="radio" name="trochQC" value="both"> <b>Both</b></label>
     </div>
     <div id="sideAlert" style="margin-top:12px"></div>
     <div class="row" style="margin:14px 0">
@@ -255,8 +249,9 @@
   <div class="card" id="stlCard">
     <h2>STLs</h2>
     <div class="muted">Every segmented structure as an STL, in two folders: <b>Uncut</b>, and <b>Cut</b> with the tibia cut
-      2 mm below the tibial tubercle you placed (along the scan's slices). A spreadsheet gives each scan's cut plane, so
-      anyone can make the same cut on the uncut STLs. Uses your current tuberosity decisions.</div>
+      2 mm below the tibial tubercle you placed, and the femur cut at 0.75 &times; its femoral width above its lowest point
+      (both along the scan's slices). A spreadsheet gives each scan's two cut planes, so anyone can make the same cuts on
+      the uncut STLs. Uses your current tuberosity decisions.</div>
     <div id="stlStatus" style="margin-top:12px"></div>
     <div class="row" style="margin:14px 0 6px">
       <button class="primary" id="stlGo">Export STLs (.zip)</button>
@@ -1410,13 +1405,18 @@ function renderSTL(j) {
   if (job.error) parts.push(['warn', 'The export failed: ' + esc(job.error)]);
   if (last && !running) {
     const when = new Date(last.made_at * 1000).toLocaleString();
-    parts.push(['ok', `Last export (${when}): STLs for ${last.n} scans; the tibia was cut on ${last.cut}.`]);
-    if (last.not_cut.length) {
+    const tib = last.tibia || {cut: last.cut, not_cut: last.not_cut || []}, fem = last.femur;   // older exports: tibia only
+    parts.push(['ok', `Last export (${when}): STLs for ${last.n} scans; the tibia was cut on ${tib.cut}` +
+      (fem ? `, the femur on ${fem.cut}.` : '.')]);
+    for (const [bone, b] of [['tibia', tib], ['femur', fem]]) {
+      if (!b || !b.not_cut.length) continue;
       const by = {};
-      for (const [code, why] of last.not_cut) (by[why] = by[why] || []).push(code);
-      parts.push(['warn', `<b>${last.not_cut.length} scan${last.not_cut.length === 1 ? '' : 's'} not cut</b> (the tibia is ` +
-        'kept whole in Cut/):<br>' + Object.entries(by).map(([why, codes]) => `${esc(why)}: ${codes.map(esc).join(', ')}`).join('<br>')]);
+      for (const [code, why] of b.not_cut) (by[why] = by[why] || []).push(code);
+      parts.push(['warn', `<b>${b.not_cut.length} ${bone}${b.not_cut.length === 1 ? '' : 's'} not cut</b> (kept whole in Cut/):<br>` +
+        Object.entries(by).map(([why, codes]) => `${esc(why)}: ${codes.map(esc).join(', ')}`).join('<br>')]);
     }
+    if (last.troch_cut && last.troch_cut.length)
+      parts.push(['warn', `Femur cut passes through the femoral cartilage (check these): ${last.troch_cut.map(esc).join(', ')}`]);
     if (last.errors.length) parts.push(['warn', `Couldn't make STLs for: ` + last.errors.map(([c, why]) => `${esc(c)} (${esc(why)})`).join(', ')]);
     if (last.stale) parts.push(['warn', 'Decisions changed after this export: export again so the cuts use them.']);
   }
