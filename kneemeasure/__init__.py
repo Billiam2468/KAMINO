@@ -13,5 +13,5 @@ Python use:
     from kneemeasure.runner import run_cohort
     run_cohort(['segs/'], 'results/', laterality='mapping.csv')
 """
-__version__ = '0.4.0'
+__version__ = '0.5.0'
 GITHUB_REPO = 'Billiam2468/KAMINO'     # where releases (the downloadable app) are published
