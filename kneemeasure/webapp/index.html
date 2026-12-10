@@ -252,6 +252,19 @@
       <span class="muted" id="resJob"></span>
     </div>
   </div>
+  <div class="card" id="stlCard">
+    <h2>STLs</h2>
+    <div class="muted">Every segmented structure as an STL, in two folders: <b>Uncut</b>, and <b>Cut</b> with the tibia cut
+      2 mm below the tibial tubercle you placed (along the scan's slices). A spreadsheet gives each scan's cut plane, so
+      anyone can make the same cut on the uncut STLs. Uses your current tuberosity decisions.</div>
+    <div id="stlStatus" style="margin-top:12px"></div>
+    <div class="row" style="margin:14px 0 6px">
+      <button class="primary" id="stlGo">Export STLs (.zip)</button>
+      <a class="btn" id="stlDl" href="/api/download/stls" hidden>Download the last export</a>
+      <div class="bar" id="stlBar" hidden><div></div></div>
+      <span class="muted" id="stlJob"></span>
+    </div>
+  </div>
   <div class="card wide">
     <h2>QC grids</h2>
     <div class="muted" style="margin-bottom:10px">Every scan's measurement drawn on its segmentation. Click a page to open it full size.</div>
@@ -1373,9 +1386,46 @@ const STEP_TITLE = {tt: 'Tuberosity', tpcl: 'Tibial line', sulcus: 'Cartilage su
 
 async function openResults() {
   try { R.data = await api('results'); } catch (e) { toast(e.message); return; }
-  renderResults(); renderGrids();
+  renderResults(); renderGrids(); loadSTL();
   if (R.data.job.running) pollResults();
 }
+
+// ---- STL export
+async function loadSTL(downloadWhenDone) {
+  const j = await api('stl_export').catch(() => null); if (!j) return;
+  renderSTL(j);
+  if (j.job.running) { clearTimeout(R.stlTimer); R.stlTimer = setTimeout(() => loadSTL(true), 1500); return; }
+  if (downloadWhenDone && j.last && !j.job.error) { location.href = '/api/download/stls'; toast('STL export ready: downloading'); }
+}
+function renderSTL(j) {
+  const job = j.job, last = j.last, running = job.running;
+  $('stlGo').disabled = running;
+  $('stlGo').textContent = running ? 'Exporting…' : (last ? 'Export STLs again (.zip)' : 'Export STLs (.zip)');
+  $('stlBar').hidden = !running;
+  $('stlBar').firstElementChild.style.width = job.total ? `${100 * job.done / job.total}%` : '0';
+  $('stlJob').textContent = running ? `${job.done} of ${job.total} scans${job.current ? ' · ' + job.current : ''}` : '';
+  $('stlDl').hidden = running || !last;
+  if (last) $('stlDl').textContent = `Download the last export (${(last.zip_bytes / 1e6).toFixed(0)} MB)`;
+  const parts = [];
+  if (job.error) parts.push(['warn', 'The export failed: ' + esc(job.error)]);
+  if (last && !running) {
+    const when = new Date(last.made_at * 1000).toLocaleString();
+    parts.push(['ok', `Last export (${when}): STLs for ${last.n} scans; the tibia was cut on ${last.cut}.`]);
+    if (last.not_cut.length) {
+      const by = {};
+      for (const [code, why] of last.not_cut) (by[why] = by[why] || []).push(code);
+      parts.push(['warn', `<b>${last.not_cut.length} scan${last.not_cut.length === 1 ? '' : 's'} not cut</b> (the tibia is ` +
+        'kept whole in Cut/):<br>' + Object.entries(by).map(([why, codes]) => `${esc(why)}: ${codes.map(esc).join(', ')}`).join('<br>')]);
+    }
+    if (last.errors.length) parts.push(['warn', `Couldn't make STLs for: ` + last.errors.map(([c, why]) => `${esc(c)} (${esc(why)})`).join(', ')]);
+    if (last.stale) parts.push(['warn', 'Decisions changed after this export: export again so the cuts use them.']);
+  }
+  $('stlStatus').innerHTML = parts.map(([k, t]) => `<div class="alert ${k}" style="margin-bottom:6px">${t}</div>`).join('');
+}
+$('stlGo').onclick = async () => {
+  try { renderSTL(await api('stl_export', {})); clearTimeout(R.stlTimer); R.stlTimer = setTimeout(() => loadSTL(true), 1000); }
+  catch (e) { toast(e.message); }
+};
 
 function renderResults() {
   const d = R.data, job = d.job, running = job.running;

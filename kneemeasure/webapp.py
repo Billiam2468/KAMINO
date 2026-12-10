@@ -35,6 +35,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import threading
 import time
 import traceback
@@ -48,7 +49,7 @@ import numpy as np
 
 from . import __version__, GITHUB_REPO
 from . import review as review_store
-from . import tt_tg, ttl, kra, trochlear_morphology
+from . import stl_export, tt_tg, ttl, kra, trochlear_morphology
 from .tibial_pcl import tpcl_at_slice, tpcl_from_points
 from .trochlea import sulcus_on_slice
 from .cache import file_sha1, code_fingerprint
@@ -73,6 +74,7 @@ class App:
         self.job = {'running': False, 'done': 0, 'total': 0, 'current': '', 'message': '', 'error': None}
         self.case_info_extra = None          # extra per-case result columns (e.g. a pull's segmentation_source)
         self.stop_server = None              # set by serve(): stops this app (a newer version taking over)
+        self.stl_job = {'running': False, 'done': 0, 'total': 0, 'current': '', 'error': None}
         self.loading = {}                    # code -> Event while a case is being loaded
         self.thumbs = {s: {} for s in STEP_KEYS}  # step -> code -> prescreen crops (kept even if the case is evicted)
         self.max_cases = _cache_size()
@@ -207,6 +209,58 @@ class App:
                 'old_code': _run_fingerprint(p.out) not in (None, code_fingerprint()),
                 'n_to_measure': summary.get('n_to_measure'), 'grids': grids,
                 'steps': self.steps_summary(), 'job': self.job}
+
+    # ---- STL export
+    def _stl_paths(self):
+        p = self._require()
+        safe = re.sub(r'[^A-Za-z0-9._-]+', '_', p.name).strip('_') or 'kamino'
+        return os.path.join(p.out, f'{safe}_STLs.zip'), os.path.join(p.out, '.kneemeasure', 'stl_export.json')
+
+    def stl_state(self):
+        """The STL export: the running job, and the last export (when, its
+        summary, and whether tubercle decisions changed since)."""
+        p = self._require()
+        zip_path, info_path = self._stl_paths()
+        last = None
+        if os.path.exists(zip_path) and os.path.exists(info_path):
+            with open(info_path) as f:
+                last = json.load(f)
+            made = os.path.getmtime(zip_path)
+            last['stale'] = bool(os.path.exists(p.review_file) and os.path.getmtime(p.review_file) > made)
+        return {'job': self.stl_job, 'last': last}
+
+    def start_stl_export(self):
+        p = self._require()
+        missing = [c for c, (s, _) in p.sides.items() if not s]
+        if missing:
+            raise ValueError(f"set the knee side for {len(missing)} scan(s) first: {', '.join(missing[:8])}")
+        if self.stl_job['running']:
+            return self.stl_state()
+        zip_path, info_path = self._stl_paths()
+
+        def progress(done, total, name):
+            self.stl_job.update(done=done, total=total, current=name)
+
+        def work():
+            try:
+                t0 = time.time()
+                s = stl_export.export_project(p.files, {c: v[0] for c, v in p.sides.items()},
+                                              review_store.load(p.review_file), zip_path, project_name=p.name,
+                                              jobs=MEASURE_JOBS, progress=progress)
+                info = {'made_at': time.time(), 'seconds': round(time.time() - t0, 1), 'n': s['n'], 'cut': s['cut'],
+                        'not_cut': s['not_cut'], 'errors': s['errors'], 'zip_bytes': s['zip_bytes'],
+                        'margin_mm': stl_export.MARGIN_MM}
+                os.makedirs(os.path.dirname(info_path), exist_ok=True)
+                with open(info_path, 'w') as f:
+                    json.dump(info, f, indent=1)
+                self.stl_job.update(running=False, error=None)
+            except Exception as ex:
+                traceback.print_exc()
+                self.stl_job.update(running=False, error=str(ex))
+
+        self.stl_job = {'running': True, 'done': 0, 'total': len(p.files), 'current': '', 'error': None}
+        threading.Thread(target=work, daemon=True).start()
+        return self.stl_state()
 
     def download(self, what):
         """(bytes, content type, file name) of measurements.csv or a zip of every QC grid page."""
@@ -956,6 +1010,21 @@ def make_handler(app):
                         return self._send(200, app.results_state())
                     if len(p) == 2 and p[0] == 'qc':
                         return self._send(200, app.qc_image(p[1]), 'image/png')
+                    if p == ['stl_export']:
+                        return self._send(200, app.stl_state())
+                    if p == ['download', 'stls']:          # large: streamed from disk, not read into memory
+                        zip_path, _ = app._stl_paths()
+                        if not os.path.exists(zip_path):
+                            return self._send(404, {'error': 'no STL export yet'})
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/zip')
+                        self.send_header('Content-Disposition', f'attachment; filename="{os.path.basename(zip_path)}"')
+                        self.send_header('Content-Length', str(os.path.getsize(zip_path)))
+                        self.send_header('Cache-Control', 'no-store')
+                        self.end_headers()
+                        with open(zip_path, 'rb') as f:
+                            shutil.copyfileobj(f, self.wfile, 1 << 20)
+                        return
                     if len(p) == 2 and p[0] == 'download':
                         data, ctype, name = app.download(p[1])
                         return self._send(200, data, ctype, {'Content-Disposition': f'attachment; filename="{name}"'})
@@ -987,8 +1056,8 @@ def make_handler(app):
                         # can't send it, and the browser won't let a page's script send it to another site.
                         if 'application/json' not in (self.headers.get('Content-Type') or ''):
                             return self._send(400, {'error': 'quit needs a JSON request'})
-                        if app.job['running']:
-                            return self._send(409, {'error': 'measuring: not stopping'})
+                        if app.job['running'] or app.stl_job['running']:
+                            return self._send(409, {'error': 'measuring or exporting: not stopping'})
                         self._send(200, {'stopping': True, 'version': __version__})
                         if app.stop_server:
                             threading.Thread(target=app.stop_server, daemon=True).start()
@@ -999,6 +1068,8 @@ def make_handler(app):
                         return self._send(200, app.set_side(body.get('case'), body.get('side')))
                     if p == ['start_over']:
                         return self._send(200, app.start_over())
+                    if p == ['stl_export']:
+                        return self._send(200, app.start_stl_export())
                     if p in (['measure'], ['rebuild']):
                         return self._send(200, app.start_measure())
                     if len(p) == 3 and p[0] == 'case' and p[2] == 'decide':
@@ -1061,7 +1132,8 @@ def serve(project=None, segs_dir=None, scans_dir=None, port=8765, reviewer='', o
         def watch():
             while True:
                 time.sleep(20)
-                if not app.job['running'] and time.time() - app.last_request > idle_exit_minutes * 60:
+                busy = app.job['running'] or app.stl_job['running']
+                if not busy and time.time() - app.last_request > idle_exit_minutes * 60:
                     print(f'No KAMINO page open for {idle_exit_minutes} minutes -- stopping.')
                     server.shutdown()
                     return

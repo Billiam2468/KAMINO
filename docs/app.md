@@ -222,6 +222,22 @@ of the groove and the facet tops on the femur **bone**, under the cartilage. The
   choose.
 - **QC grids:** each measurement's grid, with the measurement drawn on every scan. Click a
   page to open it full size. **Download all grids (.zip)** saves every page as PNG.
+- **Export STLs (.zip):** every segmented structure as an STL, with the tibia cut below the
+  tubercle; it downloads by itself when done (a few seconds per 10 scans; about 8 MB per
+  scan). Inside `KAMINO_STLs/`:
+  - `Uncut/<scan>/`: `<scan>_<side>_FEM-B.stl`, `FEM-C`, `PAT-B`, `PAT-C` and `TIB-B`, as
+    segmented. Made like 3D Slicer's closed surfaces (and Knee-Segmentation-Pipeline's
+    STLs), in patient LPS millimetres.
+  - `Cut/<scan>/`: the same STLs, with the tibia cut along the scan's own axial slices, 2 mm
+    below the slice of the tubercle you placed in the tuberosity step. The cut face is closed.
+  - `tibia_cut_planes.xlsx`: each scan's cut plane (a point and a normal pointing to the part
+    kept, in the STLs' LPS coordinates and in 3D Slicer's RAS), so anyone can make the same
+    cut on the uncut STLs; a "How to use" sheet explains it.
+
+  A scan isn't cut when it has no tubercle point (no decision, marked not in view, or an
+  axial scan that doesn't line up), or too little tibia below it: its tibia stays whole in
+  `Cut/`, and the page lists those scans by reason. The page also says when decisions
+  changed after the last export. **Download the last export** gets it again.
 
 ## Closing, updates and the log
 

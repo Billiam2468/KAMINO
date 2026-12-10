@@ -134,6 +134,9 @@ angle, LTI, trochlear depth, facet lengths and TT-TG: on the cartilage, the bone
 - **Update results** after changing decisions.
 - Download `measurements.csv` and the **QC grids**: each measurement drawn on every scan.
   Look through them before trusting a new cohort's numbers.
+- **Export STLs** for a zip of every structure's STL, uncut and with the tibia cut 2 mm below
+  the tubercle you placed, plus a spreadsheet of the cut planes. Scans without a tubercle
+  aren't cut; the page lists them.
 
 Your decisions and knee sides are saved as you go, in `kneemeasure_review.json` in the
 scan pull folder (or the folder above your segmentations folder). **Start over** clears the

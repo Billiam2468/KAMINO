@@ -640,6 +640,89 @@ class TestTrochlearWidth(unittest.TestCase):
         self.assertIn('edge of the field of view', self._run(case, 'L')['note'])
 
 
+class TestSTLExport(unittest.TestCase):
+    """Two synthetic scans: a tibia (cylinder) and a femur (block) on a 1 x 1
+    x 1.5 mm grid. One has a tubercle placed at slice 30, the other none."""
+    def _write(self, d, code):
+        import nrrd
+        labels = np.zeros((40, 40, 60), dtype=np.uint8)
+        x, y = np.meshgrid(np.arange(40), np.arange(40), indexing='ij')
+        labels[:, :, 0:41][((x - 20) ** 2 + (y - 20) ** 2) <= 64] = 5             # tibia, slices 0-40
+        labels[8:32, 8:32, 45:58] = 1                                              # femur
+        path = os.path.join(d, code + '.nrrd')
+        nrrd.write(path, labels, {'space': 'left-posterior-superior', 'space origin': np.zeros(3),
+                                  'space directions': np.diag([1.0, 1.0, 1.5]), 'laterality': 'L'})
+        return path
+
+    def test_export(self):
+        import zipfile
+        from kneemeasure import stl_export
+        from vtkmodules.vtkFiltersCore import vtkFeatureEdges
+        from vtkmodules.vtkIOGeometry import vtkSTLReader
+        with tempfile.TemporaryDirectory() as d:
+            files = {c: self._write(d, c) for c in ('AAAAA', 'BBBBB')}
+            tub = {'status': 'replaced', 'point': [20, 20, 30], 'point_lps_mm': [20.0, 20.0, 45.0]}
+            reviews = {'cases': {'AAAAA': {'tuberosity': tub}}}
+            out = os.path.join(d, 'out.zip')
+            s = stl_export.export_project(files, {'AAAAA': 'L', 'BBBBB': 'L'}, reviews, out)
+            self.assertEqual((s['n'], s['cut'], s['errors']), (2, 1, []))
+            self.assertEqual(s['not_cut'], [('BBBBB', 'no tubercle placed')])
+            row = next(r for r in s['rows'] if r['code'] == 'AAAAA')
+            # 2 mm margin = 1 slice of 1.5 mm: slices 29 and up are kept, the plane is between 28 and 29
+            self.assertAlmostEqual(row['pz'], 28.5 * 1.5)
+            self.assertEqual((row['nx'], row['ny'], row['nz']), (0.0, 0.0, 1.0))      # toward the knee
+            self.assertEqual((row['rx'], row['ra']), (-row['px'], -row['py']))         # Slicer RAS
+            self.assertEqual(row['kept_from_slice'], 29)
+            with zipfile.ZipFile(out) as z:
+                names = set(z.namelist())
+                z.extractall(d)
+            for kind in ('Uncut', 'Cut'):
+                for code in files:
+                    for st in ('FEM-B', 'TIB-B'):
+                        self.assertIn(f'KAMINO_STLs/{kind}/{code}/{code}_L_{st}.stl', names)
+            self.assertNotIn('KAMINO_STLs/Uncut/AAAAA/AAAAA_L_PAT-B.stl', names)          # nothing segmented
+            self.assertIn('KAMINO_STLs/tibia_cut_planes.xlsx', names)
+
+            def mesh(rel):
+                r = vtkSTLReader()
+                r.SetFileName(os.path.join(d, 'KAMINO_STLs', rel))
+                r.Update()
+                m = r.GetOutput()
+                e = vtkFeatureEdges()
+                e.SetInputData(m)
+                e.BoundaryEdgesOn(); e.NonManifoldEdgesOn(); e.FeatureEdgesOff(); e.ManifoldEdgesOff()
+                e.Update()
+                pts = np.array([m.GetPoint(i) for i in range(m.GetNumberOfPoints())])
+                return pts, e.GetOutput().GetNumberOfCells()
+            cut, open_edges = mesh('Cut/AAAAA/AAAAA_L_TIB-B.stl')
+            uncut, _ = mesh('Uncut/AAAAA/AAAAA_L_TIB-B.stl')
+            self.assertEqual(open_edges, 0)                                             # the cut face is closed
+            self.assertAlmostEqual(cut[:, 2].min(), 42.75, places=3)                    # exactly at the plane
+            self.assertLess(uncut[:, 2].min(), 0.0)                                     # the uncut tibia goes on down
+            self.assertAlmostEqual(cut[:, 2].max(), uncut[:, 2].max(), places=3)        # the top is untouched
+            whole, _ = mesh('Cut/BBBBB/BBBBB_L_TIB-B.stl')
+            self.assertLess(whole[:, 2].min(), 0.0)                                     # not cut: kept whole
+            from openpyxl import load_workbook
+            ws = load_workbook(os.path.join(d, 'KAMINO_STLs', 'tibia_cut_planes.xlsx'))['Cut planes']
+            header = [c.value for c in ws[1]]
+            values = {r[0]: dict(zip(header, r)) for r in ws.iter_rows(min_row=2, values_only=True)}
+            self.assertEqual(values['AAAAA']['Tibia'], 'cut')
+            self.assertAlmostEqual(values['AAAAA']['Plane point Z (mm, LPS)'], 42.75)
+            self.assertEqual(values['BBBBB']['Why not cut'], 'no tubercle placed')
+
+    def test_not_cut_reasons(self):
+        from kneemeasure import stl_export
+        labels = np.zeros((10, 10, 10), dtype=np.uint8)
+        labels[3:7, 3:7, :8] = 5
+        header = {'space': 'left-posterior-superior', 'space origin': np.zeros(3), 'space directions': np.eye(3)}
+        why = lambda t: stl_export.plan_tibia_cut(labels, header, t)['reason']
+        self.assertEqual(why({'status': 'not_in_view'}), 'tubercle marked not in view of the scan')
+        self.assertIn("doesn't line up", why({'status': 'misaligned'}))
+        self.assertEqual(why({'status': 'replaced', 'point': [5, 5, -3], 'point_lps_mm': [5.0, 5.0, -3.0]}),
+                         'tubercle at or below the bottom of the segmentation')
+        self.assertIn('less than 2 mm', why({'status': 'accepted', 'point': [5, 5, 1], 'point_lps_mm': [5.0, 5.0, 1.0]}))
+
+
 class TestDesktopHandover(unittest.TestCase):
     """A newer KAMINO asks a running one to stop (desktop.py), through the
     app's /api/quit."""
