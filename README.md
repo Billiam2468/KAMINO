@@ -108,7 +108,7 @@ field of view, so check every scan.
   the segmentation sits on its bones, then mark the tuberosity there.
 - Decide:
   - **Accept** (`A`) or **Use my clicked point** (`Enter`).
-  - **Tuberosity not in view** (`N`) or **Axial doesn't line up** (`M`): TT-TG, sTT-TG
+  - **Tuberosity not in view** (`N`) or **PD axial doesn't line up** (`M`): TT-TG, sTT-TG
     and TTL are left blank, to be measured manually.
 
 ### 3. Tibial line

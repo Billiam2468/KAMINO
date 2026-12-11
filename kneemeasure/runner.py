@@ -223,7 +223,8 @@ def run_cohort(inputs, out_dir, laterality=None, id_columns=None, side_column=No
     shas = [file_sha1(p[0]) for p in plan]
     reviews = reviews or {}
     ovr = [review_store.overrides_for(reviews, p[1]) or None for p in plan]
-    keys = [cache_key(h, p[2], measure_keys, qc_grids, slicer_export, o) for h, p, o in zip(shas, plan, ovr)]
+    # landmarks are always collected (the app's landmarks.csv download), whether or not Slicer files are written
+    keys = [cache_key(h, p[2], measure_keys, qc_grids, True, o) for h, p, o in zip(shas, plan, ovr)]
     rcache = ResultCache(os.path.join(meta, 'cache')) if cache else None
     work = []
     for i, p in enumerate(plan):
@@ -252,7 +253,7 @@ def run_cohort(inputs, out_dir, laterality=None, id_columns=None, side_column=No
 
     if jobs > 1 and len(work) > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
-            futs = {ex.submit(measure_case, path, side, measure_keys, qc_grids, slicer_export, o): i
+            futs = {ex.submit(measure_case, path, side, measure_keys, qc_grids, True, o): i
                     for i, path, side, o in work}
             for fut in as_completed(futs):
                 i = futs[fut]
@@ -265,7 +266,7 @@ def run_cohort(inputs, out_dir, laterality=None, id_columns=None, side_column=No
                 _report(i, results[i])
     else:
         for i, path, side, o in work:
-            results[i] = measure_case(path, side, measure_keys, qc_grids, slicer_export, o)
+            results[i] = measure_case(path, side, measure_keys, qc_grids, True, o)
             _report(i, results[i])
     if rcache is not None:
         rcache.prune(shas)
@@ -331,6 +332,10 @@ def run_cohort(inputs, out_dir, laterality=None, id_columns=None, side_column=No
                   + ['TT_review', 'TPCL_review', 'Sulcus_review', 'Sulcus_bone_review', 'tibia_length_mm', 'notes', 'file'])
     changes = _archive_and_diff(out_dir, m_rows, cols) if extras else []
     write_csv(os.path.join(out_dir, 'measurements.csv'), m_rows, m_cols)
+    with open(os.path.join(meta, 'landmarks.json'), 'w') as f:          # for the app's landmarks.csv download
+        json.dump({(r.get('name') or p[1]): {'knee_side': r.get('knee_side'), 'file': p[0],
+                                             'landmarks': r.get('landmarks', [])}
+                   for p, r in zip(plan, results)}, f)
     measured = [r for r in m_rows if not r['error']]
     for line in _bone_differences(m_rows):
         log(line)

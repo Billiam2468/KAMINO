@@ -49,7 +49,7 @@ import numpy as np
 
 from . import __version__, GITHUB_REPO
 from . import review as review_store
-from . import stl_export, tt_tg, ttl, kra, trochlear_morphology
+from . import landmark_export, stl_export, tt_tg, ttl, kra, trochlear_morphology
 from .tibial_pcl import tpcl_at_slice, tpcl_from_points
 from .trochlea import sulcus_on_slice
 from .cache import file_sha1, code_fingerprint
@@ -263,6 +263,28 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         return self.stl_state()
 
+    def _landmarks_csv(self, p):
+        """Every landmark of the last results, with the review decisions (landmark_export)."""
+        import nrrd
+        path = os.path.join(p.out, '.kneemeasure', 'landmarks.json')
+        if not os.path.exists(path):
+            raise ValueError('no landmarks yet: update the results first')
+        if os.path.exists(p.review_file) and os.path.getmtime(p.review_file) > os.path.getmtime(path):
+            raise ValueError('decisions changed after the results were made: update the results first, '
+                             'so the landmarks match them')
+        with open(path) as f:
+            saved = json.load(f)
+        cases = review_store.load(p.review_file)['cases']
+        rows = []
+        for case in sorted(saved):
+            s = saved[case]
+            if not os.path.exists(s['file']):
+                continue
+            header = landmark_export.header_3d(nrrd.read_header(s['file']))
+            rows += landmark_export.rows_for_case(case, s['knee_side'], s['landmarks'], header,
+                                                 review_store.overrides_for({'cases': cases}, case))
+        return landmark_export.to_csv(rows)
+
     def download(self, what):
         """(bytes, content type, file name) of measurements.csv or a zip of every QC grid page."""
         p = self._require()
@@ -273,6 +295,8 @@ class App:
                 raise ValueError('nothing measured yet')
             with open(path, 'rb') as f:
                 return f.read(), 'text/csv', f'{safe}_measurements.csv'
+        if what == 'landmarks':
+            return self._landmarks_csv(p), 'text/csv', f'{safe}_landmarks.csv'
         if what == 'qc':
             pages = sorted(f for f in glob.glob(os.path.join(p.out, 'qc', '*_grid*.png'))
                            if QC_NAME.match(os.path.basename(f)))
@@ -486,17 +510,22 @@ class App:
                           if e['axial'] is not None else None,
         }
 
-    def slice_data(self, code, plane, index, src='dixon'):
+    def slice_data(self, code, plane, index, src='dixon', under=False):
         """One slice of the segmentation with the scan under it. src='axial':
         the axial series instead of the Dixon, with the axial view going
         down to z = -z_below and the sagittal one padded below the
-        segmentation (see AxialDisplay)."""
+        segmentation (see AxialDisplay). under=True (the Dixon's sagittal in
+        the tuberosity step): the PD axial continues the image below the
+        Dixon's bottom edge, where the Dixon stops but the PD axial goes on."""
         if plane not in ('axial', 'sagittal'):
             raise ValueError(plane)
         e = self._case(code)
         labels = e['case']['labels']
         scan = e['axial'] if src == 'axial' else e['scan']
         below = e['axial'].z_below if src == 'axial' and scan is not None else 0
+        if (plane == 'sagittal' and src != 'axial' and under and scan is not None and e['axial'] is not None
+                and e['axial'].z_below > 0):
+            return self._dixon_over_axial(e, int(np.clip(index, 0, labels.shape[0] - 1)))
         axis = 2 if plane == 'axial' else 0
         index = int(np.clip(index, -below if plane == 'axial' else 0, labels.shape[axis] - 1))
         if plane == 'sagittal':
@@ -510,6 +539,21 @@ class App:
                 img = _upsample(img)
             out['scan'], out['scan_shape'] = _bytes(img), list(img.shape)
         return out
+
+    def _dixon_over_axial(self, e, x):
+        """The Dixon's sagittal slice x with the PD axial's below it, down to
+        the PD axial's bottom: labels padded below the segmentation, the
+        image at the Dixon's display resolution (3 x its voxels)."""
+        labels, ax = e['case']['labels'], e['axial']
+        below = ax.z_below
+        sl = np.pad(labels[x, :, :], ((0, 0), (below, 0)))
+        dixon = _upsample(e['scan'].slice('sagittal', x))                  # (3 ny, 3 nz)
+        pd = ax.slice('sagittal', x)[:, :below]                            # (ny * f, below): z = -below ... -1
+        k = dixon.shape[0] // labels.shape[1]                              # the Dixon's display factor (3)
+        cols = np.minimum(((np.arange(dixon.shape[0]) + 0.5) / k * ax.factor).astype(int), pd.shape[0] - 1)
+        pd = np.repeat(pd[cols], k, axis=1)                                # to (3 ny, 3 below)
+        img = np.concatenate([pd, dixon], axis=1).astype(np.uint8)
+        return {'shape': list(sl.shape), 'data': _bytes(sl), 'scan': _bytes(img), 'scan_shape': list(img.shape)}
 
     # ---- prescreen
     def thumbs_since(self, have, step='tt'):
@@ -1033,7 +1077,7 @@ def make_handler(app):
                         return self._send(200, app.case_info(p[1], q.get('step', 'tt')))
                     if len(p) == 4 and p[0] == 'case' and p[2] in ('axial', 'sagittal'):
                         # raw bytes (segmentation, then the scan), shapes in the headers: no base64 to decode
-                        d = app.slice_data(p[1], p[2], int(p[3]), q.get('src', 'dixon'))
+                        d = app.slice_data(p[1], p[2], int(p[3]), q.get('src', 'dixon'), q.get('under') == '1')
                         shape = lambda s: ','.join(str(v) for v in s) if s else ''
                         return self._send(200, d['data'] + (d['scan'] or b''), 'application/octet-stream',
                                           {'X-Shape': shape(d['shape']), 'X-Scan-Shape': shape(d['scan_shape'])})

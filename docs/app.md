@@ -126,7 +126,7 @@ each scan:
   - **Use my clicked point** (`Enter`).
   - **Tuberosity not in view** (`N`): TT-TG, sTT-TG and TTL are left blank instead of
     reported wrong.
-  - **Axial doesn't line up** (`M`, on the axial scan): the tuberosity is visible there,
+  - **PD axial doesn't line up** (`M`, on the PD axial scan): the tuberosity is visible there,
     but the segmentation doesn't match the axial scan, so TT-TG, sTT-TG and TTL are left
     blank, to be measured manually. This is rare: across the 151 scans in the pulls, the
     Dixon and axial lined up within 1 mm for 132 and within 2 mm for 150 (in-plane, 2026-10-29).
@@ -220,6 +220,22 @@ of the groove and the facet tops on the femur **bone**, under the cartilage. The
 - **Download measurements.csv:** one row per scan with every measurement, the knee side and
   each landmark's decision (columns in [measurements.md](measurements.md)). Your browser saves it wherever you
   choose.
+- **Download landmarks.csv:** every landmark the measurements use (about 30 per scan), one
+  row per scan and point, for training a model to place them or checking them elsewhere:
+  - **Where:** scanner (patient LPS) mm, and the voxel index (`i`, `j`, `k`) in the
+    segmentation `<scan>.nrrd`, which is the same grid as `sorted/<scan>/water.nii.gz`. A
+    tuberosity marked on the PD axial can have `k` below 0 (below the Dixon).
+  - **Whether a person checked it:** `reviewed_landmark` says which review step sets the
+    point (tuberosity, tibial line, cartilage sulcus, bony sulcus; empty for points always
+    found automatically); `decision` is accepted, replaced or automatic (not in view /
+    doesn't line up for a tuberosity, with no coordinates); `how` says accepted in review,
+    accepted at prescreen, clicked, or re-detected on a chosen slice; `marked_on` says Dixon
+    or PD axial for the tuberosity. If you review only one sulcus (cartilage or bone), the
+    other's rows say `automatic`.
+
+  It's hidden until the results are up to date with your decisions. Send it with
+  `sorted/<scan>/` and the segmentations; the scan codes pair them. Don't send
+  `mrn_code_mapping.csv` (it has MRNs and names).
 - **QC grids:** each measurement's grid, with the measurement drawn on every scan. Click a
   page to open it full size. **Download all grids (.zip)** saves every page as PNG.
 - **Export STLs (.zip):** every segmented structure as an STL, with the tibia and the femur

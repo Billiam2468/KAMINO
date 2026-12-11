@@ -242,6 +242,7 @@
     <div class="row" style="margin:14px 0 6px">
       <button class="primary" id="resUpdate"></button>
       <a class="btn" id="dlMeas" href="/api/download/measurements" title="One row per scan with every measurement, the knee side and each landmark's decision">Download measurements.csv</a>
+      <a class="btn" id="dlLm" href="/api/download/landmarks" title="Every landmark the measurements use, one row per scan and point: scanner (LPS) mm and the voxel index in the segmentation (the same grid as the Dixon water image), with each point's review decision">Download landmarks.csv</a>
       <div class="bar" id="resBar" hidden><div></div></div>
       <span class="muted" id="resJob"></span>
     </div>
@@ -281,7 +282,7 @@
   <section id="viewers">
     <div class="viewer">
       <div class="cap"><span>Axial &middot; click to place &middot; drag to pan &middot; Ctrl+wheel to zoom</span>
-        <span><span id="axialLabel"></span> <span class="zoombtns" id="srcBtns" hidden><button id="srcDixon" title="The Dixon scan the segmentation was made on (V)">Dixon</button><button id="srcAxial" title="The axial series (V): usually the PD axial, which reaches further down the tibia">Axial</button></span></span></div>
+        <span><span id="axialLabel"></span> <span class="zoombtns" id="srcBtns" hidden><button id="srcDixon" title="The Dixon scan the segmentation was made on (V)">Dixon</button><button id="srcAxial" title="The PD axial scan (V): a larger field of view, reaching further down the tibia">PD axial</button></span></span></div>
       <canvas id="axial"></canvas>
       <div class="slider"><input type="range" id="zslider" min="0" max="0" value="0"></div>
     </div>
@@ -302,7 +303,7 @@
       <button class="ok" id="accept">Accept automatic point <kbd>A</kbd></button>
       <button class="primary" id="useMine" disabled>Use my clicked point <kbd>Enter</kbd></button>
       <button class="bad" id="notInView">Tuberosity not in view <kbd>N</kbd></button>
-      <button class="bad" id="misaligned" hidden title="The segmentation doesn't sit on the bones of the axial scan (the patient moved between the two series): TT-TG, sTT-TG and TTL are left blank, to be measured manually">Axial doesn't line up <kbd>M</kbd></button>
+      <button class="bad" id="misaligned" hidden title="The segmentation doesn't sit on the bones of the PD axial scan (the patient moved between the two series): TT-TG, sTT-TG and TTL are left blank, to be measured manually">PD axial doesn't line up <kbd>M</kbd></button>
     </div>
     <div class="actions" id="actTPCL" hidden>
       <button class="ok" id="acceptLine"><span>Accept automatic line</span> <kbd>A</kbd></button>
@@ -336,7 +337,7 @@
       <kbd>&uarr;</kbd> <kbd>&darr;</kbd>: axial slices &middot; <kbd>&larr;</kbd> <kbd>&rarr;</kbd>: sagittal slices<br>
       <kbd>G</kbd>: go to the automatic one &middot; <kbd>+</kbd> <kbd>&minus;</kbd>: zoom<br>
       <kbd>J</kbd> <kbd>K</kbd>: next / previous scan in the list<br>
-      <kbd>V</kbd>: Dixon / axial scan (tuberosity, when there's an axial). Scrolling below the Dixon's bottom slice switches to the axial scan, where each step is one axial slice.<br>
+      <kbd>V</kbd>: Dixon / PD axial scan (tuberosity, when there's a PD axial). Scrolling below the Dixon's bottom slice switches to the PD axial, where each step is one PD axial slice.<br>
       The white lines show where the other view's slice cuts through.</div>
   </aside>
 </main>
@@ -499,7 +500,8 @@ function getSlice(plane, idx) {
 }
 async function fetchSlice(plane, idx) {
   // raw bytes: the segmentation, then the scan (finer than the segmentation, scanShape); shapes in the headers
-  const r = await fetch(`/api/case/${encodeURIComponent(S.info.case)}/${plane}/${idx}` + (S.src === 'axial' ? '?src=axial' : ''));
+  const under = plane === 'sagittal' && S.src !== 'axial' && hasAxial();        // the PD axial below the Dixon
+  const r = await fetch(`/api/case/${encodeURIComponent(S.info.case)}/${plane}/${idx}` + (S.src === 'axial' ? '?src=axial' : under ? '?under=1' : ''));
   if (!r.ok) throw new Error((await r.json()).error || r.statusText);
   const buf = new Uint8Array(await r.arrayBuffer()), dims = h => h ? h.split(',').map(Number) : null;
   const shape = dims(r.headers.get('X-Shape')), ss = dims(r.headers.get('X-Scan-Shape')), n = shape[0] * shape[1];
@@ -752,12 +754,12 @@ async function draw() {
   g.fillStyle = '#242424'; g.fillRect(sox, soy, wy * sy * sscale, nzv * sz * sscale);
   paint(g, sg, true, ya, 0, wy, nzv, sox, soy, wy * sy * sscale, nzv * sz * sscale);
   g.fillStyle = '#8a8a8a'; g.font = `${11 * dpr}px system-ui`;
-  g.fillText(S.src === 'axial' ? 'bottom of the axial scan' : 'bottom of scan', sox + 4 * dpr, soy + nzv * sz * sscale + 14 * dpr);
+  g.fillText(nzv > nz ? 'bottom of the PD axial scan' : 'bottom of scan', sox + 4 * dpr, soy + nzv * sz * sscale + 14 * dpr);
   if (nzv > nz) {          // where the Dixon (and the segmentation) stops
     const [, by] = toS(0, -0.5);
     g.save(); g.strokeStyle = '#d0d0d0'; g.setLineDash([2 * dpr, 4 * dpr]); g.beginPath(); g.moveTo(sox, by);
     g.lineTo(sox + wy * sy * sscale, by); g.stroke(); g.restore();
-    g.fillStyle = '#d0d0d0'; g.fillText('bottom of the Dixon', sox + 4 * dpr, by - 4 * dpr);
+    g.fillStyle = '#d0d0d0'; g.fillText(S.src === 'axial' ? 'bottom of the Dixon' : 'bottom of the Dixon · PD axial below', sox + 4 * dpr, by - 4 * dpr);
   }
   const nx = S.info.shape[0], sideL = S.info.side === 'R' ? 'lateral' : 'medial', sideR = S.info.side === 'R' ? 'medial' : 'lateral';
   $('sagLabel').textContent = `x = ${px} of ${nx - 1} · ${sideL} ← → ${sideR}`;
@@ -794,9 +796,9 @@ function renderInfo() {
   if (i.axial_note && STEP === 'tt') alerts.push(['info', i.axial_note]);
   if (!i.has_scan && !onAxial) alerts.push(['info', 'No MRI scan for this segmentation (pick a scans folder on the setup page to show it).']);
   if (STEP === 'tt' && i.flag_out_of_view) alerts.push(['warn', `Only ${fmt(i.tibia_length_mm, 0)} mm of tibia is in the Dixon scan, so the tuberosity is probably below it` +
-    (hasAxial() ? (onAxial ? '. The axial scan shown here reaches further down.' : ': switch to the axial scan (<kbd>V</kbd>), which reaches further down.')
+    (hasAxial() ? (onAxial ? '. The PD axial scan shown here reaches further down.' : ': switch to the PD axial scan (<kbd>V</kbd>), which reaches further down.')
                 : '; check whether the automatic point is really the tuberosity.')]);
-  if (onAxial) alerts.push(['info', "The axial scan, with the Dixon's segmentation over it. Where both show the knee, check the segmentation sits on the bones. If it doesn't, the patient moved between the two series and a point marked here can't be combined with it: use <b>Axial doesn't line up</b> and measure this scan manually."]);
+  if (onAxial) alerts.push(['info', "PD axial scan (larger field of view than the Dixon), with the Dixon segmentation on top. If the segmentation doesn't sit on the bones, click <b>PD axial doesn't line up</b>."]);
   if (STEP === 'tt' && !i.auto_point) alerts.push(['warn', `No automatic point: ${i.auto_note || 'not found'}.`]);
   if (STEP === 'tpcl' && !i.tpcl_auto) alerts.push(['warn', `No automatic line: ${i.tpcl_auto_note || 'not found'}. Pick a slice or click two points.`]);
   if (STEP === 'sulcus' && !i.sulcus_auto) alerts.push(['warn', `No automatic cartilage sulcus: ${i.sulcus_auto_note || 'not found'}. Pick a slice or click three points.`]);
@@ -1447,6 +1449,7 @@ function renderResults() {
   $('resUpdate').textContent = running ? 'Updating…' : 'Update results';
   $('resUpdate').title = 'Re-run the measurements with every decision, then redo the QC grids. Only scans whose segmentation or decisions changed are re-measured.';
   $('dlMeas').hidden = !d.measured_at || running; $('dlQC').hidden = !d.grids.length || running;
+  $('dlLm').hidden = !d.measured_at || running || d.stale || d.old_code;     // landmarks must match the current decisions
   $('resBar').hidden = !running;
   $('resBar').firstElementChild.style.width = job.total ? `${100 * job.done / job.total}%` : '0';
   $('resJob').textContent = running ? `${job.done} of ${job.total} measured${job.current ? ' · ' + job.current : ''}` : '';
