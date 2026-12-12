@@ -134,9 +134,10 @@ angle, LTI, trochlear depth, facet lengths and TT-TG: on the cartilage, the bone
 - **Update results** after changing decisions.
 - Download `measurements.csv` and the **QC grids**: each measurement drawn on every scan.
   Look through them before trusting a new cohort's numbers.
-- **Export STLs** for a zip of every structure's STL, uncut and cut: the tibia 2 mm below the
-  tubercle you placed, the femur at 0.75 × its femoral width above its lowest point. A
-  spreadsheet gives every cut plane. Scans that can't be cut are listed by reason.
+- **SSM:** export a zip of every structure's STL, uncut and cut: the tibia 2 mm below the
+  tubercle you placed, the femur at a multiple of its femoral width (you set it; 0.8 by
+  default) above its lowest point. A spreadsheet gives every cut plane. Scans that can't be
+  cut are listed by reason.
 
 Your decisions and knee sides are saved as you go, in `kneemeasure_review.json` in the
 scan pull folder (or the folder above your segmentations folder). **Start over** clears the

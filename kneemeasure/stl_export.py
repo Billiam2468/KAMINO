@@ -26,10 +26,13 @@ less tibia below the tubercle than the margin it is "short" and kept whole.
 
 The femur cut (for statistical shape modelling: the same relative level on
 every femur, defined from the bone alone): along the scan's slices,
-FEMUR_FACTOR x the femoral width (FW_mm, Chen) above the lowest point of the
-uncut femur surface. On 198 knees 0.75 kept 97.5% (median 16 mm of shaft
-above the trochlea); scaling with the femur keeps the cut at the same
-proportion of every femur, which a fixed distance doesn't. A scan whose
+a factor x the femoral width (FW_mm, Chen) above the lowest point of the
+uncut femur surface. The factor is chosen on the Results page (FEMUR_FACTOR
+by default, the highest that cut every knee of the SSM cohort). On 198
+knees 0.75 kept 97.5% (median 16 mm of shaft above the trochlea); on the
+67-knee SSM cohort 0.8 cut every knee and 0.85 cut 64. Scaling with the
+femur keeps the cut at the same proportion of every femur, which a fixed
+distance doesn't. A scan whose
 femur ends below the cut isn't cut (too short to use); a cut that passes
 through the femoral cartilage is flagged. FEM-B and FEM-C are both clipped.
 The goal is a robust, reproducible rule, not one that fits every scan.
@@ -49,7 +52,8 @@ from .volume import read_segmentation
 
 STRUCTURES = [('FEM-B', FEM_B), ('FEM-C', FEM_C), ('PAT-B', PAT_B), ('PAT-C', PAT_C), ('TIB-B', TIB_B)]
 MARGIN_MM = 2.0
-FEMUR_FACTOR = 0.75              # femur cut: this x FW_mm above the femur's lowest point
+FEMUR_FACTOR = 0.8               # femur cut, by default: this x FW_mm above the femur's lowest point
+FEMUR_FACTOR_RANGE = (0.5, 1.5)  # what the Results page accepts
 FEMUR_TOP_MARGIN_MM = 1.0        # the cut must be at least this far below the top of the femur in the scan
 SMOOTHING_FACTOR = 0.5           # 3D Slicer's default
 WITH_POINT = ('accepted', 'replaced')
@@ -190,7 +194,7 @@ def plan_femur_cut(bone_mesh, cart_mesh, up, fw, factor=FEMUR_FACTOR):
         return dict(row, status='not cut', reason='femoral width not found (no posterior condylar line)')
     height = factor * float(fw)
     row['height_mm'] = round(height, 2)
-    if lo + height > top - FEMUR_TOP_MARGIN_MM:
+    if not femur_cut_fits(top - lo, fw, factor):
         return dict(row, status='not cut', reason='scan too short: the femur in the scan ends below the cut')
     centre = (pts.max(axis=0) + pts.min(axis=0)) / 2
     p = centre + (lo + height - centre @ up) * up                      # on the plane, above the femur's middle
@@ -202,6 +206,31 @@ def plan_femur_cut(bone_mesh, cart_mesh, up, fw, factor=FEMUR_FACTOR):
     row.update(status='cut', reason='', plane=(p, normal))
     _plane_cols(row, p, normal)
     return row
+
+
+def femur_cut_fits(femur_mm, fw, factor):
+    """Whether a factor x fw cut lies within a femur femur_mm tall in the scan (along the slices)."""
+    return fw is not None and factor * float(fw) <= femur_mm - FEMUR_TOP_MARGIN_MM
+
+
+def femur_length(path, side):
+    """{'femur_mm': the uncut femur surface's height along the slices, 'fw': FW_mm}
+    -- what decides whether a femur cut fits (femur_cut_fits), as the export
+    measures it. None values when there's no femur."""
+    labels, header, _ = read_segmentation(path)
+    if not (labels == FEM_B).any():
+        return {'femur_mm': None, 'fw': None}
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    direction, origin, flip = _grid(header)
+    h = vtk_to_numpy(mask_to_mesh(labels == FEM_B, direction, origin, flip).GetPoints().GetData()) @ slice_normal(header)
+    return {'femur_mm': float(h.max() - h.min()), 'fw': femoral_width(path, side)}
+
+
+def _femur_length_job(args):
+    try:
+        return femur_length(*args)
+    except Exception as e:
+        return {'femur_mm': None, 'fw': None, 'error': f'{type(e).__name__}: {e}'}
 
 
 def femoral_width(path, side):
@@ -325,7 +354,7 @@ def _sha1(path):
     return h.hexdigest()
 
 
-def export_case(path, code, side, tuberosity, out_dir, margin_mm=MARGIN_MM, fw='compute'):
+def export_case(path, code, side, tuberosity, out_dir, margin_mm=MARGIN_MM, fw='compute', femur_factor=FEMUR_FACTOR):
     """Write one scan's uncut and cut STLs under out_dir/Uncut/<code>/ and
     out_dir/Cut/<code>/. Returns {'code', 'side', 'tibia': its PLANE_COLUMNS
     row, 'femur': its FEMUR_COLUMNS row, 'structures'}. fw: the femoral width
@@ -339,7 +368,7 @@ def export_case(path, code, side, tuberosity, out_dir, margin_mm=MARGIN_MM, fw='
               for name, label in STRUCTURES if (labels == label).any()}
     if fw == 'compute':
         fw = femoral_width(path, side) if 'FEM-B' in meshes else None
-    femur = dict(plan_femur_cut(meshes.get('FEM-B'), meshes.get('FEM-C'), slice_normal(header), fw),
+    femur = dict(plan_femur_cut(meshes.get('FEM-B'), meshes.get('FEM-C'), slice_normal(header), fw, femur_factor),
                  code=code, side=side or '')
     prefix = f'{code}_{side}' if side else code
     for kind in ('Uncut', 'Cut'):
@@ -364,7 +393,7 @@ def _export_case_job(args):
                 'femur': {'code': code, 'side': side or '', 'status': 'error'}}
 
 
-def write_planes_xlsx(rows, path, project_name=''):
+def write_planes_xlsx(rows, path, project_name='', femur_factor=FEMUR_FACTOR):
     """cut_planes.xlsx: a "Tibia cut planes" and a "Femur cut planes" sheet (one row per scan) and "How to use"."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font
@@ -396,7 +425,7 @@ def write_planes_xlsx(rows, path, project_name=''):
         '',
         'Tibia: along the scan\'s own axial slices, '
         f'{MARGIN_MM:g} mm below the slice of the tibial tubercle reviewed in KAMINO (on the boundary between two slices).',
-        f'Femur: along the scan\'s own axial slices, {FEMUR_FACTOR:g} x the femoral width (FW_mm: the femur\'s extent '
+        f'Femur: along the scan\'s own axial slices, {femur_factor:g} x the femoral width (FW_mm: the femur\'s extent '
         'along the posterior condylar line, on that line\'s slice; Chen 2024) above the lowest point of the uncut femur '
         'surface. It scales with the femur, so every femur is cut at the same relative level. The goal is a robust, '
         'reproducible cut for shape modelling, not one that fits every scan.',
@@ -426,7 +455,8 @@ def write_planes_xlsx(rows, path, project_name=''):
     wb.save(path)
 
 
-def export_project(files, sides, reviews, out_zip, project_name='', jobs=1, progress=None, margin_mm=MARGIN_MM):
+def export_project(files, sides, reviews, out_zip, project_name='', jobs=1, progress=None, margin_mm=MARGIN_MM,
+                   femur_factor=FEMUR_FACTOR):
     """Every scan's STLs (files: code -> segmentation path; sides: code ->
     'L'/'R'; reviews: the kneemeasure_review.json data) into one zip at
     out_zip. Returns a summary: {'n', 'tibia' and 'femur': {'cut': n, 'not_cut':
@@ -438,7 +468,7 @@ def export_project(files, sides, reviews, out_zip, project_name='', jobs=1, prog
     root = os.path.join(work, 'KAMINO_STLs')
     os.makedirs(root)
     try:
-        args = [(files[c], c, sides.get(c), (cases.get(c) or {}).get('tuberosity'), root, margin_mm)
+        args = [(files[c], c, sides.get(c), (cases.get(c) or {}).get('tuberosity'), root, margin_mm, 'compute', femur_factor)
                 for c in sorted(files)]
         rows = []
         if jobs > 1 and len(args) > 1:
@@ -452,7 +482,7 @@ def export_project(files, sides, reviews, out_zip, project_name='', jobs=1, prog
                 rows.append(_export_case_job(a))
                 if progress:
                     progress(len(rows), len(args), a[1])
-        write_planes_xlsx(rows, os.path.join(root, 'cut_planes.xlsx'), project_name)
+        write_planes_xlsx(rows, os.path.join(root, 'cut_planes.xlsx'), project_name, femur_factor)
         tmp_zip = out_zip + '.part'
         with zipfile.ZipFile(tmp_zip, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for d, _, names in os.walk(root):
@@ -468,4 +498,4 @@ def export_project(files, sides, reviews, out_zip, project_name='', jobs=1, prog
     return {'n': len(rows), 'tibia': bone('tibia'), 'femur': bone('femur'),
             'troch_cut': [r['code'] for r in rows if str(r['femur'].get('trochlea', '')).startswith('no')],
             'errors': [(r['code'], r['error']) for r in rows if r.get('error')],
-            'zip_bytes': os.path.getsize(out_zip), 'rows': rows, 'femur_factor': FEMUR_FACTOR}
+            'zip_bytes': os.path.getsize(out_zip), 'rows': rows, 'femur_factor': femur_factor}

@@ -723,19 +723,29 @@ class TestSTLExport(unittest.TestCase):
             path = self._write(d, 'AAAAA')                  # femur: slices 45-57 of 1.5 mm, 19.5 mm tall
             r = stl_export.export_case(path, 'AAAAA', 'L', None, d, fw=10.0)['femur']
             self.assertEqual(r['status'], 'cut')
-            self.assertEqual(r['height_mm'], 7.5)           # 0.75 x the femoral width
+            self.assertEqual(r['height_mm'], 8.0)           # 0.8 x the femoral width (the default)
             self.assertEqual((r['nx'], r['ny'], r['nz']), (0.0, 0.0, -1.0))   # toward the part kept: distal
             self.assertEqual((r['rx'], r['ra']), (-r['px'], -r['py']))         # Slicer RAS
             m = vtkSTLReader(); m.SetFileName(os.path.join(d, 'Cut', 'AAAAA', 'AAAAA_L_FEM-B.stl')); m.Update()
             pts = np.array([m.GetOutput().GetPoint(i) for i in range(m.GetOutput().GetNumberOfPoints())])
             self.assertAlmostEqual(pts[:, 2].min(), r['lz'], places=3)          # the lowest point is kept
-            self.assertAlmostEqual(pts[:, 2].max(), r['lz'] + 7.5, places=3)    # exactly at the plane
+            self.assertAlmostEqual(pts[:, 2].max(), r['lz'] + 8.0, places=3)    # exactly at the plane
             e = vtkFeatureEdges(); e.SetInputData(m.GetOutput()); e.BoundaryEdgesOn(); e.NonManifoldEdgesOn()
             e.FeatureEdgesOff(); e.ManifoldEdgesOff(); e.Update()
             self.assertEqual(e.GetOutput().GetNumberOfCells(), 0)                # closed
             r = stl_export.export_case(path, 'AAAAA', 'L', None, d, fw=40.0)['femur']   # 30 mm: above this femur's top
             self.assertEqual(r['status'], 'not cut')
             self.assertIn('scan too short', r['reason'])
+            # the factor chosen on the Results page
+            r = stl_export.export_case(path, 'AAAAA', 'L', None, d, fw=10.0, femur_factor=1.2)['femur']
+            self.assertEqual((r['status'], r['factor'], r['height_mm']), ('cut', 1.2, 12.0))
+            # the Results page's count of femurs a cut fits agrees with the export
+            n = stl_export.femur_length(path, 'L')
+            self.assertAlmostEqual(n['femur_mm'], r['femur_mm'], places=1)
+            for fw in (10.0, 20.0, 40.0):
+                for k in (0.5, 0.8, 1.2):
+                    cut = stl_export.export_case(path, 'AAAAA', 'L', None, d, fw=fw, femur_factor=k)['femur']['status']
+                    self.assertEqual(stl_export.femur_cut_fits(n['femur_mm'], fw, k), cut == 'cut', (fw, k))
 
     def test_not_cut_reasons(self):
         from kneemeasure import stl_export

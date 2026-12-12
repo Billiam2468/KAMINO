@@ -248,11 +248,18 @@
     </div>
   </div>
   <div class="card" id="stlCard">
-    <h2>STLs</h2>
-    <div class="muted">Every segmented structure as an STL, in two folders: <b>Uncut</b>, and <b>Cut</b> with the tibia cut
-      2 mm below the tibial tubercle you placed, and the femur cut at 0.75 &times; its femoral width above its lowest point
-      (both along the scan's slices). A spreadsheet gives each scan's two cut planes, so anyone can make the same cuts on
-      the uncut STLs. Uses your current tuberosity decisions.</div>
+    <h2>SSM</h2>
+    <div class="muted">STLs of every segmented structure, uncut and cut. The tibia is cut 2 mm below the tubercle you
+      placed. The femur is cut at the height set below, measured up from its lowest point. A spreadsheet lists each cut
+      plane so others can make the same cuts.</div>
+    <div class="row" style="margin-top:12px">
+      <label for="femurFactor">Femur cut:</label>
+      <input id="femurFactor" type="number" step="0.05" min="0.5" max="1.5" style="width:5.5em"
+        title="How high to cut the femur, as a multiple of its femoral width (FW), above its lowest point. Higher keeps more shaft, but more scans are too short to cut.">
+      <span>&times; femoral width</span>
+      <span class="muted" id="femurDefault"></span>
+    </div>
+    <div class="muted" id="femurFit" style="margin-top:6px"></div>
     <div id="stlStatus" style="margin-top:12px"></div>
     <div class="row" style="margin:14px 0 6px">
       <button class="primary" id="stlGo">Export STLs (.zip)</button>
@@ -395,8 +402,8 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(t._h);
-  t._h = setTimeout(() => t.style.opacity = 0, 2200); }
+function toast(msg, ms = 2200) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(t._h);
+  t._h = setTimeout(() => t.style.opacity = 0, ms); }
 function fmt(v, d=1) { return v === null || v === undefined ? '—' : Number(v).toFixed(d); }
 
 function focusKey() { return 'km_focus_' + STEP + '_' + (P.project ? P.project.root : ''); }
@@ -1391,11 +1398,39 @@ async function openResults() {
 async function loadSTL(downloadWhenDone) {
   const j = await api('stl_export').catch(() => null); if (!j) return;
   renderSTL(j);
+  if (!R.femurLengths && !R.femurLoading) {                 // once per page: each femur's height in the scan
+    R.femurLoading = true; renderFemurFit();
+    api('femur_lengths').then(d => { R.femurLengths = d; }).catch(e => { R.femurError = e.message; })
+      .finally(() => { R.femurLoading = false; renderFemurFit(); });
+  }
   if (j.job.running) { clearTimeout(R.stlTimer); R.stlTimer = setTimeout(() => loadSTL(true), 1500); return; }
   if (downloadWhenDone && j.last && !j.job.error) { location.href = '/api/download/stls'; toast('STL export ready: downloading'); }
 }
+// how many femurs a cut fits (stl_export.femur_cut_fits)
+function renderFemurFit() {
+  const el = $('femurFit'), d = R.femurLengths, k = parseFloat($('femurFactor').value);
+  if (R.femurLoading) { el.textContent = 'Checking how much femur each scan has…'; return; }
+  if (!d) { el.textContent = R.femurError ? "Couldn't check the scans: " + R.femurError : ''; return; }
+  if (!(k > 0)) { el.textContent = ''; return; }
+  const cases = Object.entries(d.cases), noFw = [], short = [];
+  for (const [code, c] of cases) {
+    if (c.fw == null || c.femur_mm == null) noFw.push(code);
+    else if (k * c.fw > c.femur_mm - d.top_margin_mm) short.push(code);
+  }
+  const cut = cases.length - noFw.length - short.length;
+  let html = `At ${k} &times; femoral width: <b>${cut} of ${cases.length}</b> femurs cut`;
+  html += short.length ? `; <b>${short.length}</b> scan${short.length === 1 ? ' is' : 's are'} too short and kept whole (${short.map(esc).join(', ')}).` : '.';
+  if (noFw.length) html += ` ${noFw.length} without a femoral width can't be cut (${noFw.map(esc).join(', ')}).`;
+  el.innerHTML = html;
+}
+$('femurFactor').oninput = renderFemurFit;
+
 function renderSTL(j) {
   const job = j.job, last = j.last, running = job.running;
+  const ff = $('femurFactor');
+  $('femurDefault').textContent = `(default ${j.default_factor})`;
+  if (!ff.value) { ff.value = last && last.femur_factor ? last.femur_factor : j.default_factor; renderFemurFit(); }   // the last export's, else the default
+  ff.disabled = running;
   $('stlGo').disabled = running;
   $('stlGo').textContent = running ? 'Exporting…' : (last ? 'Export STLs again (.zip)' : 'Export STLs (.zip)');
   $('stlBar').hidden = !running;
@@ -1409,7 +1444,7 @@ function renderSTL(j) {
     const when = new Date(last.made_at * 1000).toLocaleString();
     const tib = last.tibia || {cut: last.cut, not_cut: last.not_cut || []}, fem = last.femur;   // older exports: tibia only
     parts.push(['ok', `Last export (${when}): STLs for ${last.n} scans; the tibia was cut on ${tib.cut}` +
-      (fem ? `, the femur on ${fem.cut}.` : '.')]);
+      (fem ? `, the femur on ${fem.cut}` + (last.femur_factor ? ` (at ${last.femur_factor} &times; femoral width).` : '.') : '.')]);
     for (const [bone, b] of [['tibia', tib], ['femur', fem]]) {
       if (!b || !b.not_cut.length) continue;
       const by = {};
@@ -1425,7 +1460,7 @@ function renderSTL(j) {
   $('stlStatus').innerHTML = parts.map(([k, t]) => `<div class="alert ${k}" style="margin-bottom:6px">${t}</div>`).join('');
 }
 $('stlGo').onclick = async () => {
-  try { renderSTL(await api('stl_export', {})); clearTimeout(R.stlTimer); R.stlTimer = setTimeout(() => loadSTL(true), 1000); }
+  try { renderSTL(await api('stl_export', {femur_factor: $('femurFactor').value})); clearTimeout(R.stlTimer); R.stlTimer = setTimeout(() => loadSTL(true), 1000); }
   catch (e) { toast(e.message); }
 };
 
@@ -1449,7 +1484,13 @@ function renderResults() {
   $('resUpdate').textContent = running ? 'Updating…' : 'Update results';
   $('resUpdate').title = 'Re-run the measurements with every decision, then redo the QC grids. Only scans whose segmentation or decisions changed are re-measured.';
   $('dlMeas').hidden = !d.measured_at || running; $('dlQC').hidden = !d.grids.length || running;
-  $('dlLm').hidden = !d.measured_at || running || d.stale || d.old_code;     // landmarks must match the current decisions
+  $('dlLm').hidden = !d.measured_at || running;
+  // the landmarks come from the last update: out of date once decisions change, so the click says so instead
+  $('dlLm').onclick = e => {
+    const why = d.stale ? 'Decisions changed since the last update: click Update results first, so the landmarks match them.'
+      : !d.has_landmarks ? 'These results were made before landmarks were saved: click Update results first.' : null;
+    if (why) { e.preventDefault(); toast(why, 5000); }
+  };
   $('resBar').hidden = !running;
   $('resBar').firstElementChild.style.width = job.total ? `${100 * job.done / job.total}%` : '0';
   $('resJob').textContent = running ? `${job.done} of ${job.total} measured${job.current ? ' · ' + job.current : ''}` : '';

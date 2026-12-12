@@ -232,13 +232,16 @@ of the groove and the facet tops on the femur **bone**, under the cartilage. The
     not in view, or marked on the PD axial below the segmented tibia. A tuberosity marked
     on the PD axial within the tibia's slices is on the segmentation, so it's kept as a
     point. A scan whose PD axial doesn't line up has no tuberosity row.
-  - Hidden until the results are up to date with your decisions. Don't send
-    `mrn_code_mapping.csv` with it (it has MRNs and names).
+  - The landmarks come from the last **Update results**: if decisions changed since, the
+    button asks you to update first. Don't send `mrn_code_mapping.csv` with it (it has MRNs
+    and names).
 - **QC grids:** each measurement's grid, with the measurement drawn on every scan. Click a
   page to open it full size. **Download all grids (.zip)** saves every page as PNG.
-- **Export STLs (.zip):** every segmented structure as an STL, with the tibia and the femur
-  cut; it downloads by itself when done (a few seconds per 10 scans; about 8 MB per scan).
-  Inside `KAMINO_STLs/`:
+- **SSM:** bone models for shape modelling. Set the **femur cut** (a multiple of the femoral
+  width; 0.8 by default). The card says how many femurs that cut fits and which scans are
+  too short (it checks each scan once, a few seconds). Then **Export STLs (.zip)**: every segmented structure as an STL,
+  with the tibia and the femur cut. It downloads by itself when done (a few seconds per 10
+  scans; about 8 MB per scan). Inside `KAMINO_STLs/`:
   - `Uncut/<scan>/`: `<scan>_<side>_FEM-B.stl`, `FEM-C`, `PAT-B`, `PAT-C` and `TIB-B`, as
     segmented. Made like 3D Slicer's closed surfaces (and Knee-Segmentation-Pipeline's
     STLs), in patient LPS millimetres.
@@ -246,10 +249,13 @@ of the groove and the facet tops on the femur **bone**, under the cartilage. The
     each with a closed cut face:
     - **Tibia** (`TIB-B`): 2 mm below the slice of the tubercle you placed in the tuberosity
       step.
-    - **Femur** (`FEM-B` and `FEM-C`): 0.75 × the femoral width (`FW_mm`) above the lowest
-      point of the femur. Scaling with the femur cuts every femur at the same relative level,
-      for shape modelling; on 198 knees it kept 97.5%, with a median 16 mm of shaft above the
-      trochlea. The goal is a robust, reproducible rule, not one that fits every scan.
+    - **Femur** (`FEM-B` and `FEM-C`): the femur cut you set × the femoral width (`FW_mm`)
+      above the lowest point of the femur. Scaling with the femur cuts every femur at the same
+      relative level, for shape modelling. Higher keeps more shaft, but more scans are too
+      short to cut (kept whole, and listed). On the 67-knee SSM cohort: 0.75 and 0.8 cut every
+      knee (median 15 and 19 mm of shaft above the trochlea), 0.85 cut 64 (22 mm), 0.9 cut 60
+      (26 mm), 0.95 cut 47. The goal is a robust, reproducible rule, not one that fits every
+      scan.
   - `cut_planes.xlsx`: each scan's tibia and femur planes on two sheets (a point and a normal
     pointing to the part kept, in the STLs' LPS coordinates and in 3D Slicer's RAS), so
     anyone can make the same cuts on the uncut STLs; a "How to use" sheet explains it.

@@ -75,6 +75,7 @@ class App:
         self.case_info_extra = None          # extra per-case result columns (e.g. a pull's segmentation_source)
         self.stop_server = None              # set by serve(): stops this app (a newer version taking over)
         self.stl_job = {'running': False, 'done': 0, 'total': 0, 'current': '', 'error': None}
+        self.femur_lock = threading.Lock()   # one femur-length check at a time
         self.loading = {}                    # code -> Event while a case is being loaded
         self.thumbs = {s: {} for s in STEP_KEYS}  # step -> code -> prescreen crops (kept even if the case is evicted)
         self.max_cases = _cache_size()
@@ -207,6 +208,7 @@ class App:
         return {'name': p.name, 'measured_at': measured_at,
                 'stale': bool(measured_at and decided_at and decided_at > measured_at),
                 'old_code': _run_fingerprint(p.out) not in (None, code_fingerprint()),
+                'has_landmarks': os.path.exists(os.path.join(p.out, '.kneemeasure', 'landmarks.json')),
                 'n_to_measure': summary.get('n_to_measure'), 'grids': grids,
                 'steps': self.steps_summary(), 'job': self.job}
 
@@ -227,10 +229,43 @@ class App:
                 last = json.load(f)
             made = os.path.getmtime(zip_path)
             last['stale'] = bool(os.path.exists(p.review_file) and os.path.getmtime(p.review_file) > made)
-        return {'job': self.stl_job, 'last': last}
+        return {'job': self.stl_job, 'last': last, 'default_factor': stl_export.FEMUR_FACTOR,
+                'factor_range': stl_export.FEMUR_FACTOR_RANGE}
 
-    def start_stl_export(self):
+    def femur_lengths(self):
+        """Each scan's femur height in the scan and femoral width, for the SSM card's "how many
+        femurs a cut fits" (stl_export.femur_cut_fits). Measured once per segmentation file
+        (cached by its size and time, like the export measures them)."""
         p = self._require()
+        path = os.path.join(p.out, '.kneemeasure', 'femur_lengths.json')
+        with self.femur_lock:
+            saved = {}
+            if os.path.exists(path):
+                with open(path) as f:
+                    saved = json.load(f)
+            key = {c: f'{os.path.getsize(f)}:{os.path.getmtime(f)}' for c, f in p.files.items() if os.path.exists(f)}
+            todo = [c for c in key if (saved.get(c) or {}).get('key') != key[c]]
+            if todo:
+                from concurrent.futures import ProcessPoolExecutor
+                args = [(p.files[c], p.sides[c][0]) for c in todo]
+                with ProcessPoolExecutor(max_workers=MEASURE_JOBS) as ex:
+                    for c, r in zip(todo, ex.map(stl_export._femur_length_job, args)):
+                        saved[c] = dict(r, key=key[c])
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'w') as f:
+                    json.dump(saved, f)
+        return {'cases': {c: {'femur_mm': saved[c]['femur_mm'], 'fw': saved[c]['fw']} for c in sorted(key)},
+                'top_margin_mm': stl_export.FEMUR_TOP_MARGIN_MM}
+
+    def start_stl_export(self, femur_factor=None):
+        p = self._require()
+        lo, hi = stl_export.FEMUR_FACTOR_RANGE
+        try:
+            factor = stl_export.FEMUR_FACTOR if femur_factor in (None, '') else float(femur_factor)
+        except (TypeError, ValueError):
+            raise ValueError('the femur cut must be a number, like 0.8')
+        if not lo <= factor <= hi:
+            raise ValueError(f'the femur cut must be between {lo:g} and {hi:g} x the femoral width')
         missing = [c for c, (s, _) in p.sides.items() if not s]
         if missing:
             raise ValueError(f"set the knee side for {len(missing)} scan(s) first: {', '.join(missing[:8])}")
@@ -246,11 +281,11 @@ class App:
                 t0 = time.time()
                 s = stl_export.export_project(p.files, {c: v[0] for c, v in p.sides.items()},
                                               review_store.load(p.review_file), zip_path, project_name=p.name,
-                                              jobs=MEASURE_JOBS, progress=progress)
+                                              jobs=MEASURE_JOBS, progress=progress, femur_factor=factor)
                 info = {'made_at': time.time(), 'seconds': round(time.time() - t0, 1), 'n': s['n'],
                         'tibia': s['tibia'], 'femur': s['femur'], 'troch_cut': s['troch_cut'], 'errors': s['errors'],
                         'zip_bytes': s['zip_bytes'], 'margin_mm': stl_export.MARGIN_MM,
-                        'femur_factor': stl_export.FEMUR_FACTOR}
+                        'femur_factor': factor}
                 os.makedirs(os.path.dirname(info_path), exist_ok=True)
                 with open(info_path, 'w') as f:
                     json.dump(info, f, indent=1)
@@ -1074,6 +1109,8 @@ def make_handler(app):
                         return self._send(200, app.qc_image(p[1]), 'image/png')
                     if p == ['stl_export']:
                         return self._send(200, app.stl_state())
+                    if p == ['femur_lengths']:
+                        return self._send(200, app.femur_lengths())
                     if p == ['download', 'stls']:          # large: streamed from disk, not read into memory
                         zip_path, _ = app._stl_paths()
                         if not os.path.exists(zip_path):
@@ -1146,7 +1183,7 @@ def make_handler(app):
                     if p == ['start_over']:
                         return self._send(200, app.start_over())
                     if p == ['stl_export']:
-                        return self._send(200, app.start_stl_export())
+                        return self._send(200, app.start_stl_export(body.get('femur_factor')))
                     if p in (['measure'], ['rebuild']):
                         return self._send(200, app.start_measure())
                     if len(p) == 3 and p[0] == 'case' and p[2] == 'decide':
