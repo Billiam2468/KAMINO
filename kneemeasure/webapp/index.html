@@ -242,7 +242,7 @@
     <div class="row" style="margin:14px 0 6px">
       <button class="primary" id="resUpdate"></button>
       <a class="btn" id="dlMeas" href="/api/download/measurements" title="One row per scan with every measurement, the knee side and each landmark's decision">Download measurements.csv</a>
-      <a class="btn" id="dlLm" href="/api/download/landmarks" title="Every landmark the measurements use, one row per scan and point: scanner (LPS) mm and the voxel index in the segmentation (the same grid as the Dixon water image), with each point's review decision">Download landmarks.csv</a>
+      <a class="btn" id="dlLm" href="/api/download/landmarks" title="A zip for training a model: the checked landmarks (tuberosity, tibial line, sulcus) of every scan, whether the tuberosity is in view, each scan's segmentation, and a README">Download landmarks</a>
       <div class="bar" id="resBar" hidden><div></div></div>
       <span class="muted" id="resJob"></span>
     </div>
@@ -472,7 +472,7 @@ async function openCase(i) {
   }
   $('zslider').max = S.info.shape[2] - 1; $('zslider').min = zlo();
   $('xslider').max = S.info.shape[0] - 1;
-  $('note').value = (r && r.note) || '';
+  $('note').value = (r && r.note && r.note !== 'accepted at prescreen') ? r.note : '';   // not the automatic prescreen note
   await fitView();
   S.x = Math.round(target ? target[0] : (S.box[0] + S.box[1]) / 2);
   renderInfo();

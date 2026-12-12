@@ -220,22 +220,20 @@ of the groove and the facet tops on the femur **bone**, under the cartilage. The
 - **Download measurements.csv:** one row per scan with every measurement, the knee side and
   each landmark's decision (columns in [measurements.md](measurements.md)). Your browser saves it wherever you
   choose.
-- **Download landmarks.csv:** every landmark the measurements use (about 30 per scan), one
-  row per scan and point, for training a model to place them or checking them elsewhere:
-  - **Where:** scanner (patient LPS) mm, and the voxel index (`i`, `j`, `k`) in the
-    segmentation `<scan>.nrrd`, which is the same grid as `sorted/<scan>/water.nii.gz`. A
-    tuberosity marked on the PD axial can have `k` below 0 (below the Dixon).
-  - **Whether a person checked it:** `reviewed_landmark` says which review step sets the
-    point (tuberosity, tibial line, cartilage sulcus, bony sulcus; empty for points always
-    found automatically); `decision` is accepted, replaced or automatic (not in view /
-    doesn't line up for a tuberosity, with no coordinates); `how` says accepted in review,
-    accepted at prescreen, clicked, or re-detected on a chosen slice; `marked_on` says Dixon
-    or PD axial for the tuberosity. If you review only one sulcus (cartilage or bone), the
-    other's rows say `automatic`.
-
-  It's hidden until the results are up to date with your decisions. Send it with
-  `sorted/<scan>/` and the segmentations; the scan codes pair them. Don't send
-  `mrn_code_mapping.csv` (it has MRNs and names).
+- **Download landmarks:** a zip for training a model to place the landmarks you check here,
+  ready to send: `landmarks.csv`, `segmentations/` (each scan's segmentation, as measured)
+  and a `README.txt` that explains the columns and how the points are placed.
+  - **Which points:** the tibial tuberosity, the tibial line's two points and the sulcus with
+    its two facet peaks: the cartilage sulcus, the bony one or both, following the Trochlea
+    check setting. The final points, whether accepted as placed or moved by a reviewer.
+  - **Columns:** `case`, `knee_side`, `segmentation`, `landmark`, `in_view`, the voxel index
+    (`i`, `j`, `k`) in the segmentation file and the point in scanner (patient LPS) mm.
+  - **Tuberosity not in view:** `in_view` is `no` with no coordinates when it was marked
+    not in view, or marked on the PD axial below the segmented tibia. A tuberosity marked
+    on the PD axial within the tibia's slices is on the segmentation, so it's kept as a
+    point. A scan whose PD axial doesn't line up has no tuberosity row.
+  - Hidden until the results are up to date with your decisions. Don't send
+    `mrn_code_mapping.csv` with it (it has MRNs and names).
 - **QC grids:** each measurement's grid, with the measurement drawn on every scan. Click a
   page to open it full size. **Download all grids (.zip)** saves every page as PNG.
 - **Export STLs (.zip):** every segmented structure as an STL, with the tibia and the femur

@@ -751,32 +751,55 @@ class TestSTLExport(unittest.TestCase):
 
 
 class TestLandmarkExport(unittest.TestCase):
-    def test_rows(self):
+    HEADER = {'space': 'left-posterior-superior', 'sizes': np.array([20, 20, 10]),
+              'space directions': np.eye(3), 'space origin': np.zeros(3)}
+    LMS = [('tt_tg', 'tibial tuberosity', (5.0, 6.0, 1.0), (5.0, 6.0, 1.0)),
+           ('kra', 'TPCL medial', (3.0, 4.0, 5.0), (3.0, 4.0, 5.0)),
+           ('kra', 'TPCL lateral', (9.0, 4.0, 5.0), (9.0, 4.0, 5.0)),
+           ('tt_tg', 'trochlear groove / reference slice sulcus', (2.0, 2.0, 8.0), (2.0, 2.0, 8.0)),
+           ('trochlear', 'reference slice medial facet peak', (1.0, 2.0, 8.0), (1.0, 2.0, 8.0)),
+           ('trochlear', 'reference slice lateral facet peak', (4.0, 2.0, 8.0), (4.0, 2.0, 8.0)),
+           ('trochlear', 'reference slice bony sulcus', (1.0, 3.0, 8.0), (1.0, 3.0, 8.0)),
+           ('cdi', 'tibial anterosuperior corner', (7.0, 7.0, 3.0), (7.0, 7.0, 3.0))]
+
+    def rows(self, reviews, qc='cartilage', bottom=None, lms=None):
         from kneemeasure import landmark_export as le
-        header = {'space': 'left-posterior-superior', 'sizes': np.array([20, 20, 10]),
-                  'space directions': np.eye(3), 'space origin': np.zeros(3)}
-        lms = [('tt_tg', 'tibial tuberosity', (5.0, 6.0, -2.0), (5.0, 6.0, -2.0)),       # marked below, on the PD axial
-               ('kra', 'TPCL medial', (3.0, 4.0, 5.0), (3.0, 4.0, 5.0)),
-               ('trochlear', 'reference slice medial facet peak', (1.0, 2.0, 8.0), (1.0, 2.0, 8.0)),
-               ('trochlear', 'reference slice bony sulcus', (1.0, 3.0, 8.0), (1.0, 3.0, 8.0)),
-               ('cdi', 'tibial anterosuperior corner', (7.0, 7.0, 3.0), (7.0, 7.0, 3.0))]
-        reviews = {'tuberosity': {'status': 'replaced', 'point': [5, 6, -2], 'source': 'axial'},
-                   'tpcl': {'status': 'accepted', 'method': 'auto', 'note': 'accepted at prescreen'},
-                   'sulcus': {'status': 'replaced', 'method': 'points'}}
-        rows = {r['landmark']: r for r in le.rows_for_case('A', 'L', lms, header, reviews)}
-        t = rows['tibial tuberosity']
-        self.assertEqual((t['i'], t['j'], t['k']), (5.0, 6.0, -2.0))      # the file's own index (identity grid here)
-        self.assertEqual((t['decision'], t['how'], t['marked_on']), ('replaced', 'clicked point', 'PD axial'))
-        self.assertEqual(rows['TPCL medial']['how'], 'accepted at prescreen')
-        self.assertEqual((rows['reference slice medial facet peak']['reviewed_landmark'],
-                          rows['reference slice medial facet peak']['decision']), ('cartilage sulcus', 'replaced'))
-        # only the cartilage sulcus was reviewed: the bony one is marked automatic
-        self.assertEqual((rows['reference slice bony sulcus']['reviewed_landmark'],
-                          rows['reference slice bony sulcus']['decision']), ('bony sulcus', 'automatic'))
-        self.assertEqual(rows['tibial anterosuperior corner']['reviewed_landmark'], '')   # never reviewed in the app
-        # a tuberosity marked "not in view" gets a row with no coordinates
-        out = le.rows_for_case('B', 'R', [], header, {'tuberosity': {'status': 'not_in_view'}})
-        self.assertEqual((len(out), out[0]['decision'], out[0].get('L_mm')), (1, 'not in view', None))
+        return le.rows_for_case('A', 'L', self.LMS if lms is None else lms, self.HEADER, reviews,
+                                le.names_for(qc), 'segmentations/A.nrrd', bottom)
+
+    def test_rows(self):
+        rows = self.rows({'tuberosity': {'status': 'accepted'}})
+        self.assertEqual([r['landmark'] for r in rows],
+                         ['tibial tuberosity', 'tibial line medial condyle point', 'tibial line lateral condyle point',
+                          'sulcus', 'medial facet peak', 'lateral facet peak'])   # only the checked ones, in order
+        t = rows[0]
+        self.assertEqual((t['in_view'], t['i'], t['j'], t['k']), ('yes', 5.0, 6.0, 1.0))   # identity grid here
+        names = [r['landmark'] for r in self.rows({}, qc='both')]
+        self.assertIn('bony sulcus', names)
+        self.assertNotIn('bony sulcus', [r['landmark'] for r in self.rows({}, qc='cartilage')])
+        self.assertNotIn('sulcus', [r['landmark'] for r in self.rows({}, qc='bone')])
+
+    def test_tuberosity_in_view(self):
+        axial = {'tuberosity': {'status': 'replaced', 'source': 'axial'}}
+        self.assertEqual(self.rows(axial, bottom=0)[0]['in_view'], 'yes')      # within the tibia's slices
+        t = self.rows(axial, bottom=3)[0]                                       # below the segmented tibia
+        self.assertEqual((t['in_view'], t.get('i'), t.get('L_mm')), ('no', None, None))
+        no_tt = [l for l in self.LMS if l[1] != 'tibial tuberosity']
+        t = self.rows({'tuberosity': {'status': 'not_in_view'}}, lms=no_tt)[0]
+        self.assertEqual((t['landmark'], t['in_view']), ('tibial tuberosity', 'no'))
+        # the PD axial doesn't line up: unknown, so no tuberosity row
+        self.assertNotIn('tibial tuberosity',
+                         [r['landmark'] for r in self.rows({'tuberosity': {'status': 'misaligned'}}, lms=no_tt)])
+
+    def test_readme_counts(self):
+        from kneemeasure import landmark_export as le
+        rows = self.rows({}) + [dict(r, case='B') for r in self.rows({'tuberosity': {'status': 'replaced',
+                                                                                     'source': 'axial'}}, bottom=3)]
+        text = le.readme(rows, 'cartilage').decode()
+        self.assertIn('2 knee segmentations', text)
+        self.assertIn('1 knees have the', text.replace('\n', ' '))
+        self.assertIn('Cartilage sulcus', text)
+        self.assertNotIn('Bony sulcus', text)
 
 
 class TestDesktopHandover(unittest.TestCase):

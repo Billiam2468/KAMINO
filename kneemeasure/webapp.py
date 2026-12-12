@@ -263,9 +263,11 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         return self.stl_state()
 
-    def _landmarks_csv(self, p):
-        """Every landmark of the last results, with the review decisions (landmark_export)."""
+    def landmarks_export(self):
+        """The landmark training export of the last results (landmark_export): (zip name, folder
+        name, landmarks.csv bytes, README bytes, [(segmentation file, path in the zip)])."""
         import nrrd
+        p = self._require()
         path = os.path.join(p.out, '.kneemeasure', 'landmarks.json')
         if not os.path.exists(path):
             raise ValueError('no landmarks yet: update the results first')
@@ -274,16 +276,33 @@ class App:
                              'so the landmarks match them')
         with open(path) as f:
             saved = json.load(f)
-        cases = review_store.load(p.review_file)['cases']
-        rows = []
+        data = review_store.load(p.review_file)
+        qc = review_store.trochlea_qc(data)
+        names = landmark_export.names_for(qc)
+        rows, files = [], []
         for case in sorted(saved):
             s = saved[case]
             if not os.path.exists(s['file']):
                 continue
+            seg_name = f'segmentations/{case}.nrrd'
+            reviews = review_store.overrides_for(data, case)
+            bottom = None
+            if landmark_export.marked_on_axial(reviews):      # is the tuberosity below the segmented tibia?
+                e = self.cases.get(case)
+                if e and e.get('tibia_z'):
+                    bottom = e['tibia_z'][0]
+                else:
+                    zs = np.where(load_case(s['file'], patella=False)['tibia'].any(axis=(0, 1)))[0]
+                    bottom = int(zs.min()) if len(zs) else None
             header = landmark_export.header_3d(nrrd.read_header(s['file']))
-            rows += landmark_export.rows_for_case(case, s['knee_side'], s['landmarks'], header,
-                                                 review_store.overrides_for({'cases': cases}, case))
-        return landmark_export.to_csv(rows)
+            rows += landmark_export.rows_for_case(case, s['knee_side'], s['landmarks'], header, reviews, names,
+                                                 seg_name, bottom)
+            files.append((s['file'], seg_name))
+        if not rows:
+            raise ValueError('no landmarks to export')
+        safe = re.sub(r'[^A-Za-z0-9._-]+', '_', p.name).strip('_') or 'kamino'
+        folder = f'{safe}_landmarks'
+        return f'{folder}.zip', folder, landmark_export.to_csv(rows), landmark_export.readme(rows, qc), files
 
     def download(self, what):
         """(bytes, content type, file name) of measurements.csv or a zip of every QC grid page."""
@@ -295,8 +314,6 @@ class App:
                 raise ValueError('nothing measured yet')
             with open(path, 'rb') as f:
                 return f.read(), 'text/csv', f'{safe}_measurements.csv'
-        if what == 'landmarks':
-            return self._landmarks_csv(p), 'text/csv', f'{safe}_landmarks.csv'
         if what == 'qc':
             pages = sorted(f for f in glob.glob(os.path.join(p.out, 'qc', '*_grid*.png'))
                            if QC_NAME.match(os.path.basename(f)))
@@ -1069,6 +1086,21 @@ def make_handler(app):
                         self.end_headers()
                         with open(zip_path, 'rb') as f:
                             shutil.copyfileobj(f, self.wfile, 1 << 20)
+                        return
+                    if p == ['download', 'landmarks']:     # large (the segmentations): a zip streamed as it's made
+                        name, folder, table, readme, files = app.landmarks_export()
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/zip')
+                        self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+                        self.send_header('Cache-Control', 'no-store')
+                        self.send_header('Connection', 'close')
+                        self.end_headers()
+                        with zipfile.ZipFile(self.wfile, 'w', zipfile.ZIP_STORED) as z:   # .nrrd is compressed already
+                            z.writestr(f'{folder}/README.txt', readme)
+                            z.writestr(f'{folder}/landmarks.csv', table)
+                            for src, arc in files:
+                                z.write(src, f'{folder}/{arc}')
+                        self.close_connection = True
                         return
                     if len(p) == 2 and p[0] == 'download':
                         data, ctype, name = app.download(p[1])
